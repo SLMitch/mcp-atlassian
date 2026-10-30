@@ -274,6 +274,7 @@ CONFLUENCE_SCOPE_POLICY = ScopePolicy(
             "file_path",
             "file_paths",
             "content_base64",
+            "attachments_base64",
             "filename",
             "media_type",
             "comment",

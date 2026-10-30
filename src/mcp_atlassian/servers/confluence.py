@@ -35,6 +35,7 @@ from mcp_atlassian.utils.media import (
     AttachmentTooLargeError,
     fetch_and_encode_attachment,
     is_image_attachment,
+    parse_base64_attachments,
 )
 from mcp_atlassian.utils.truncation import is_truncated, more_certainly_exist
 from mcp_atlassian.utils.urls import path_segment
@@ -2138,15 +2139,31 @@ async def upload_attachments(
         ),
     ],
     file_paths: Annotated[
-        str,
+        str | None,
         Field(
             description=(
-                "Comma-separated list of file paths to upload. Can be absolute or relative paths. "
+                "Comma-separated list of server-readable file paths to upload. Can be "
+                "absolute or relative paths. "
                 "Examples: './file1.pdf,./file2.png' or 'C:\\docs\\report.docx,D:\\image.jpg'. "
-                "All files uploaded with same comment/minor_edit settings."
-            )
+                "Remote or containerized servers cannot read client paths: use "
+                "'attachments_base64' instead. At least one of 'file_paths' or "
+                "'attachments_base64' is required; both may be combined."
+            ),
+            default=None,
         ),
-    ],
+    ] = None,
+    attachments_base64: Annotated[
+        str | None,
+        Field(
+            description=(
+                "(Optional) JSON array of {'filename', 'content_base64'} objects uploaded "
+                "without server filesystem access. Example: "
+                '\'[{"filename": "schema.png", "content_base64": "iVBORw0..."}]\'. '
+                "Each file is limited to 50 MiB."
+            ),
+            default=None,
+        ),
+    ] = None,
     comment: Annotated[
         str | None,
         Field(
@@ -2181,24 +2198,63 @@ async def upload_attachments(
     Args:
         ctx: The FastMCP context.
         content_id: The ID of the content to attach to.
-        file_paths: List of file paths to upload.
+        file_paths: Comma-separated server-readable file paths to upload.
+        attachments_base64: JSON array of base64-encoded attachments.
         comment: Optional comment for the attachments.
         minor_edit: Whether this is a minor edit.
 
     Returns:
         JSON string with upload results for each file.
     """
+    paths_list = [p.strip() for p in (file_paths or "").split(",") if p.strip()]
+    inline_attachments = parse_base64_attachments(attachments_base64)
+    if not paths_list and not inline_attachments:
+        raise ValueError("Provide 'file_paths' and/or 'attachments_base64'.")
+
     confluence_fetcher = await get_confluence_fetcher(ctx)
 
-    paths_list = [p.strip() for p in file_paths.split(",") if p.strip()]
+    results: dict = {
+        "success": False,
+        "content_id": content_id,
+        "total": 0,
+        "uploaded": [],
+        "failed": [],
+    }
+    if paths_list:
+        results = await run_fetcher_call(
+            confluence_fetcher.upload_attachments,
+            content_id=content_id,
+            file_paths=paths_list,
+            comment=comment,
+            minor_edit=minor_edit,
+        )
 
-    results = await run_fetcher_call(
-        confluence_fetcher.upload_attachments,
-        content_id=content_id,
-        file_paths=paths_list,
-        comment=comment,
-        minor_edit=minor_edit,
-    )
+    # A top-level "error" means the whole request was rejected.
+    if inline_attachments and "error" not in results:
+        for item in inline_attachments:
+            result = await run_fetcher_call(
+                confluence_fetcher.upload_attachment_from_content,
+                content_id=content_id,
+                filename=str(item["filename"]),
+                content=bytes(item["content"]),
+                comment=comment,
+                minor_edit=minor_edit,
+            )
+            results["total"] += 1
+            if result.get("success"):
+                entry = {
+                    "filename": result.get("filename"),
+                    "size": result.get("size"),
+                    "id": result.get("id"),
+                }
+                if warning := result.get("warning"):
+                    entry["warning"] = warning
+                results["uploaded"].append(entry)
+            else:
+                results["failed"].append(
+                    {"filename": item["filename"], "error": result.get("error")}
+                )
+        results["success"] = bool(results["uploaded"])
 
     uploaded = len(results.get("uploaded", []))
     failed = len(results.get("failed", []))
