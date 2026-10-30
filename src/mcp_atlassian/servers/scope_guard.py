@@ -276,6 +276,9 @@ CONFLUENCE_SCOPE_POLICY = ScopePolicy(
             "content_base64",
             "attachments_base64",
             "filename",
+            # Staged upload slot; the target is checked through content_id.
+            "upload_id",
+            "content_upload_id",
             "media_type",
             "comment",
             "minor_edit",

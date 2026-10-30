@@ -42,7 +42,7 @@ JIRA_TOOLS_WITHOUT_SCOPED_ARGS = {
     "get_all_projects",
     "search_projects",
 }
-CONFLUENCE_TOOLS_WITHOUT_SCOPED_ARGS = {"search", "search_user"}
+CONFLUENCE_TOOLS_WITHOUT_SCOPED_ARGS = {"request_upload", "search", "search_user"}
 
 SERVERS = [
     pytest.param(jira_mcp, JIRA_SCOPE_POLICY, id="jira"),
